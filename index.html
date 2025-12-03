@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HQ Audio Streamer</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<style>
+body { background-color: #0f172a; color: white; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+.box { background: #1e293b; padding: 25px; border-radius: 16px; width: 90%; max-width: 400px; text-align: center; box-shadow: 0 10px 25px rgba(0,0,0,0.5); border: 1px solid #334155; }
+.btn { width: 100%; padding: 15px; margin: 8px 0; border-radius: 8px; font-weight: bold; cursor: pointer; transition: transform 0.1s; border: none; }
+.btn:active { transform: scale(0.98); }
+.btn-blue { background: #3b82f6; color: white; }
+.btn-slate { background: #475569; color: white; }
+.btn-red { background: #ef4444; color: white; }
+.btn-green { background: #22c55e; color: white; }
+.hidden { display: none !important; }
+
+/* ID Display Box */
+.id-container { display: flex; gap: 10px; margin-bottom: 10px; }
+.id-text { background: #0f172a; padding: 10px; border-radius: 8px; font-family: monospace; color: #4ade80; flex-grow: 1; border: 1px solid #334155; word-break: break-all; }
+.copy-btn { background: #334155; color: white; border: 1px solid #475569; padding: 0 15px; border-radius: 8px; cursor: pointer; }
+.copy-btn:active { background: #475569; }
+
+input { width: 100%; padding: 12px; background: #0f172a; border: 1px solid #334155; color: white; border-radius: 8px; text-align: center; margin-bottom: 10px; outline: none; }
+input:focus { border-color: #3b82f6; }
+
+.badge { font-size: 0.6em; padding: 2px 6px; border-radius: 4px; vertical-align: middle; margin-left: 5px; }
+</style>
+</head>
+<body>
+
+<h1 class="text-2xl font-bold text-blue-400 mb-6">AudioBridge <span class="badge bg-yellow-600 text-white">HQ MODE</span></h1>
+
+<!-- MENU -->
+<div id="menu" class="box">
+<button onclick="setup('host')" class="btn btn-blue">I am the PC (Sender)</button>
+<button onclick="setup('receiver')" class="btn btn-slate">I am the Phone (Receiver)</button>
+</div>
+
+<!-- HOST UI -->
+<div id="host-ui" class="box hidden">
+<p class="text-sm text-gray-400 mb-2 uppercase tracking-wider">Your Stream ID</p>
+
+<div class="id-container">
+<div id="my-id" class="id-text">Generating...</div>
+<button onclick="copyId()" class="copy-btn">Copy</button>
+</div>
+
+<p class="text-xs text-yellow-500 mb-4">Type this ID on your phone to connect.</p>
+
+<div class="bg-blue-900/30 p-3 rounded text-sm text-left mb-4 border border-blue-500/20">
+1. Click "Start Broadcast"<br>
+2. Select Chrome Tab (YouTube)<br>
+3. <b class="text-red-400">Check "Also share tab audio"</b>
+</div>
+
+<button id="start-btn" onclick="startStream()" class="btn btn-red">Start Broadcast</button>
+<p id="host-status" class="text-sm text-gray-500 mt-2">Waiting...</p>
+</div>
+
+<!-- RECEIVER UI -->
+<div id="recv-ui" class="box hidden">
+<p class="text-sm text-gray-400 mb-2 uppercase tracking-wider">Connect to PC</p>
+<input type="text" id="remote-id" placeholder="Enter ID here">
+<button id="conn-btn" onclick="connect()" class="btn btn-green">Connect & Listen</button>
+
+<div id="player-area" class="hidden mt-4">
+<p class="text-green-400 font-bold animate-pulse">● LIVE AUDIO</p>
+<!-- Playsinline helps on iOS, autoplay on others -->
+<audio id="audio" controls autoplay playsinline class="w-full mt-2"></audio>
+</div>
+</div>
+
+<script>
+let peer, stream, conn;
+
+function setup(type) {
+document.getElementById('menu').classList.add('hidden');
+document.getElementById(type === 'host' ? 'host-ui' : 'recv-ui').classList.remove('hidden');
+
+peer = new Peer(null, { debug: 1 });
+
+peer.on('open', id => {
+if(type === 'host') document.getElementById('my-id').innerText = id;
+});
+
+if (type === 'host') {
+peer.on('connection', c => {
+conn = c;
+if(stream) peer.call(conn.peer, stream);
+document.getElementById('host-status').innerText = "Phone connected!";
+document.getElementById('host-status').className = "text-sm text-green-400 mt-2 font-bold";
+});
+} else {
+peer.on('call', call => {
+call.answer();
+call.on('stream', remoteStream => {
+document.getElementById('conn-btn').classList.add('hidden');
+document.getElementById('player-area').classList.remove('hidden');
+const a = document.getElementById('audio');
+a.srcObject = remoteStream;
+a.play().catch(e => console.log("Autoplay blocked, tap play manually"));
+});
+});
+}
+
+peer.on('error', err => alert("Error: " + err.type));
+}
+
+async function startStream() {
+try {
+// HQ AUDIO SETTINGS:
+// We disable echoCancellation and noiseSuppression to get RAW audio (Music quality)
+// We set latency to 0 to try and force real-time
+const mediaConstraints = {
+video: { width: 1, height: 1 }, // Minimal video to save bandwidth
+audio: {
+echoCancellation: false,
+noiseSuppression: false,
+autoGainControl: false,
+channelCount: 2, // Stereo
+latency: 0,
+sampleRate: 48000
+}
+};
+
+stream = await navigator.mediaDevices.getDisplayMedia(mediaConstraints);
+
+if (stream.getAudioTracks().length === 0) {
+alert("NO AUDIO! Please refresh and check 'Share tab audio'.");
+stream.getTracks().forEach(t => t.stop());
+return;
+}
+
+// Mute video track to save bandwidth (we only want audio)
+stream.getVideoTracks()[0].enabled = false;
+
+document.getElementById('start-btn').innerText = "Broadcasting Active";
+document.getElementById('start-btn').classList.add('opacity-50');
+document.getElementById('start-btn').disabled = true;
+
+if(conn) peer.call(conn.peer, stream);
+
+stream.getTracks()[0].onended = () => {
+location.reload();
+};
+
+} catch (err) {
+console.error(err);
+if (err.name === 'NotAllowedError') alert("Permission Denied.");
+else alert("Error: " + err.message + "\n\nMake sure you are on HTTPS (Tiiny.host) or Localhost.");
+}
+}
+
+function connect() {
+const id = document.getElementById('remote-id').value.trim();
+if (!id) return alert("Please enter the ID.");
+
+document.getElementById('conn-btn').innerText = "Connecting...";
+const c = peer.connect(id);
+
+c.on('open', () => {
+document.getElementById('conn-btn').innerText = "Waiting for Audio...";
+document.getElementById('conn-btn').classList.replace('btn-green', 'btn-slate');
+});
+
+c.on('error', () => {
+alert("Connection Failed. Check ID.");
+document.getElementById('conn-btn').innerText = "Connect & Listen";
+});
+}
+
+function copyId() {
+const idText = document.getElementById('my-id').innerText;
+const tempInput = document.createElement("input");
+tempInput.value = idText;
+document.body.appendChild(tempInput);
+tempInput.select();
+tempInput.setSelectionRange(0, 99999);
+try {
+document.execCommand("copy");
+alert("Copied!");
+} catch (e) {
+alert("Copy failed.");
+}
+document.body.removeChild(tempInput);
+}
+</script>
+</body>
+</html>
+
+
